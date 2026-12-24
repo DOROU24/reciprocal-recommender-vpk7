@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Двусторонние рекомендации</title>
+<style>
+* { box-sizing:border-box }
+body { margin:auto; max-width:940px; padding:24px; background:#f4f6fa; color:#152944; font:16px/1.5 system-ui,sans-serif }
+header, form, .row { display:flex; align-items:center; gap:16px; flex-wrap:wrap }
+header { padding-bottom:16px; border-bottom:1px solid #d6dfea }
+header strong { margin-right:auto }
+a, summary, strong { color:#00685f }
+h1 { margin:36px 0 6px; font-size:clamp(25px,4vw,36px); line-height:1.2 }
+p { color:#506078; margin:8px 0 20px }
+form, details, section { background:white; border:1px solid #dde4ee; border-radius:16px; padding:20px; margin:16px 0 }
+input, button { font:inherit; border:1px solid #aebed0; border-radius:9px; padding:10px 14px }
+input { width:12em; max-width:100%; flex:auto; min-width:0 }
+button { background:#00685f; border-color:transparent; color:white; font-weight:600 }
+button, summary { cursor:pointer }
+button:hover { background:#00534b }
+button:disabled { opacity:.65 }
+.error { color:#982f23; background:#ffebe6; padding:14px; border-radius:10px }
+h2 { font-size:21px; margin:0 auto 0 0 }
+code { color:#435875; overflow-wrap:anywhere }
+table { width:100%; border-collapse:collapse; text-align:right; font-variant-numeric:tabular-nums }
+td, th { padding:12px 6px; border-top:1px solid #e3eaf1 }
+th { color:#52657e; font-size:.88em; border:none }
+td:first-child, th:first-child { text-align:left; overflow-wrap:anywhere }
+#ranking td:last-child { color:#00685f; font-weight:bold; width:24% }
+meter { display:block; width:100%; height:12px; accent-color:#007d70 }
+@media(max-width:600px) {
+  body, section, details, form { padding:12px }
+  header, form { gap:8px }
+  button { width:100% }
+  input { width:6em }
+  table { font-size:13px; table-layout:fixed }
+  td, th { padding:10px 2px; overflow-wrap:anywhere }
+  #traits th:first-child { width:37% }
+}
+</style>
+<header><strong>↔ Reciprocal</strong><span id="version">API …</span><a href="/docs">Swagger ↗</a></header>
+<main>
+  <h1>Двусторонние рекомендации</h1>
+  <p>Подбор партнёров для учебного проекта. Просмотр не записывает показы и реакции.</p>
+  <form>
+    <label for="uid">ID профиля</label>
+    <input id="uid" inputmode="numeric" placeholder="Например, 1" autocomplete="off">
+    <button>Получить рекомендации</button>
+  </form>
+  <p id="status" role="status">Введите ID из тестовой базы.</p>
+  <div id="output" hidden>
+    <details>
+      <summary id="profile"></summary>
+      <p>X — характеристики, P — желаемые значения, W — важность. Для P и W показаны адаптивные значения.</p>
+      <table id="traits">
+        <thead><tr><th>Признак</th><th>X</th><th>P</th><th>W</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </details>
+    <section>
+      <div class="row"><h2>Рейтинг</h2><code id="algorithm"></code></div>
+      <p>Прямая оценка показывает, насколько кандидат подходит профилю. Обратная — насколько профиль подходит кандидату. Итог — их среднее геометрическое.</p>
+      <table id="ranking">
+        <thead><tr><th>Место / ID</th><th>Прямая</th><th>Обратная</th><th>Итог</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </div>
+</main>
+<script>
+const select = selector => document.querySelector(selector);
+const form = select('form');
+const statusLine = select('#status');
+const output = select('#output');
+
+async function get(path) {
+  const response = await fetch(path, {signal: AbortSignal.timeout(15000)});
+  if (!response.ok) {
+    const reason = {
+      404: 'Профиль не найден. Проверьте ID.',
+      409: 'Профиль заполнен не полностью.',
+      422: 'Проверьте формат ID.'
+    }[response.status] || 'Сервис недоступен. Повторите запрос позже.';
+    throw new Error('HTTP ' + response.status + ' · ' + reason);
+  }
+  return response.json();
+}
+
+get('/openapi.json')
+  .then(schema => select('#version').textContent = 'API ' + schema.info.version)
+  .catch(() => select('#version').textContent = 'Версия API недоступна');
+
+function addRow(body, values) {
+  const row = body.insertRow();
+  for (const value of values) row.insertCell().textContent = value;
+  return row;
+}
+
+function render(user, result) {
+  select('#profile').textContent = 'Профиль №' + user.id + ' · X, P, W';
+  const traits = select('#traits tbody');
+  traits.replaceChildren();
+  for (const [key, x] of Object.entries(user.characteristics)) {
+    const values = [x, user.adaptive_preferences[key], user.adaptive_weights[key]];
+    addRow(traits, [key, ...values.map(value => value.toFixed(3))]);
+  }
+  select('#algorithm').textContent = result.algorithm;
+  const ranking = select('#ranking tbody');
+  ranking.replaceChildren();
+  result.recommendations.forEach((item, index) => {
+    const row = addRow(ranking, [
+      (index + 1) + ' / ' + item.candidate_id,
+      item.forward_score.toFixed(4), item.reverse_score.toFixed(4), item.score.toFixed(4)
+    ]);
+    const bar = document.createElement('meter');
+    bar.value = item.score;
+    bar.setAttribute('aria-hidden', 'true');
+    row.lastElementChild.append(bar);
+  });
+  const count = ranking.rows.length;
+  select('#ranking').hidden = !count;
+  statusLine.textContent = count ? 'Кандидатов в выдаче: ' + count : 'Подходящих кандидатов нет.';
+  output.hidden = false;
+}
+
+form.onsubmit = async event => {
+  event.preventDefault();
+  output.hidden = true;
+  statusLine.className = 'error';
+  const input = select('#uid');
+  const id = input.value.trim();
+  if (!/^[1-9][0-9]{0,18}$/.test(id) || BigInt(id) > 9223372036854775807n) {
+    statusLine.textContent = 'Введите положительный целый ID без ведущих нулей (до 9223372036854775807).';
+    return;
+  }
+  statusLine.className = '';
+  statusLine.textContent = 'Загружаем профиль и рекомендации…';
+  input.disabled = select('button').disabled = true;
+  try {
+    const path = '/v1/users/' + id;
+    const user = await get(path);
+    const result = await get(path + '/recommendations?limit=10');
+    render(user, result);
+  } catch (error) {
+    statusLine.className = 'error';
+    statusLine.textContent = error.message.startsWith('HTTP ') ? error.message :
+      'Не удалось получить данные. Проверьте соединение и повторите запрос.';
+  } finally {
+    input.disabled = select('button').disabled = false;
+  }
+};
+</script>
+</html>
